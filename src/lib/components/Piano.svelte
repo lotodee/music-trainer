@@ -7,9 +7,22 @@
 	 */
 	import { onMount } from 'svelte';
 	import type { InputBus } from '$lib/input/events';
-	import { computeLayout, hitTest, isBlack } from '$lib/render/pianoGeometry';
+	import type { Hand } from '$lib/engine/types';
+	import { computeLayout, hitTest } from '$lib/render/pianoGeometry';
 
-	let { bus, height = 140 }: { bus: InputBus; height?: number } = $props();
+	export interface TargetKey {
+		pitch: number;
+		hand: Hand | null;
+		finger: number | null;
+	}
+
+	let {
+		bus,
+		height = 140,
+		targets = []
+	}: { bus: InputBus; height?: number; targets?: TargetKey[] } = $props();
+
+	const HAND_COLORS: Record<string, string> = { R: '#38bdf8', L: '#a78bfa', none: '#94a3b8' };
 
 	let canvas: HTMLCanvasElement;
 	let wrapper: HTMLDivElement;
@@ -56,6 +69,34 @@
 			ctx.fillStyle = pressed.has(k.note) ? '#0ea5e9' : '#1e293b';
 			ctx.fillRect(x, 0, w, blackH);
 		}
+		// target keys: where to put your fingers (hand-colored)
+		const blackHpx = H * 0.62;
+		for (const t of targets) {
+			const k = layout.find((key) => key.note === t.pitch);
+			if (!k) continue;
+			const x = k.x * W;
+			const w = k.w * W;
+			const keyH = k.black ? blackHpx : H;
+			const color = HAND_COLORS[t.hand ?? 'none'];
+			const hit = pressed.has(t.pitch);
+			ctx.fillStyle = hit ? '#4ade8055' : color + '44';
+			ctx.fillRect(x, 0, w, keyH);
+			ctx.strokeStyle = hit ? '#4ade80' : color;
+			ctx.lineWidth = 2;
+			ctx.strokeRect(x + 1, 1, w - 2, keyH - 2);
+			// finger number badge (only when hand-authored — spec §7.3)
+			if (t.finger != null) {
+				ctx.fillStyle = color;
+				ctx.beginPath();
+				ctx.arc(x + w / 2, keyH - 16, 8, 0, Math.PI * 2);
+				ctx.fill();
+				ctx.fillStyle = '#0f172a';
+				ctx.font = 'bold 11px system-ui';
+				ctx.textAlign = 'center';
+				ctx.textBaseline = 'middle';
+				ctx.fillText(String(t.finger), x + w / 2, keyH - 16);
+			}
+		}
 		// middle C marker
 		const c4 = layout.find((k) => k.note === 60);
 		if (c4) {
@@ -65,6 +106,12 @@
 			ctx.fill();
 		}
 	}
+
+	// redraw when targets change
+	$effect(() => {
+		void targets;
+		scheduleDraw();
+	});
 
 	// --- pointer input: click/touch keys to play ---
 	let pointerNote: number | null = null;

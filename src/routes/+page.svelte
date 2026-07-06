@@ -52,6 +52,7 @@
 	<header>
 		<h1>Music Trainer</h1>
 		<p class="tag">Play-along practice for keyboard &amp; guitar</p>
+		<a class="cta" href="/play">Practice a song →</a>
 	</header>
 
 	<section class="status">
@@ -104,6 +105,16 @@
 	.tag {
 		margin: 0.25rem 0 0;
 		color: var(--muted);
+	}
+	.cta {
+		display: inline-block;
+		margin-top: 0.6rem;
+		color: var(--accent);
+		text-decoration: none;
+		font-weight: 600;
+	}
+	.cta:hover {
+		text-decoration: underline;
 	}
 	.status {
 		display: flex;
