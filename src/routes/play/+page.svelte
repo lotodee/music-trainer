@@ -9,8 +9,10 @@
 	import { TimeConverter } from '$lib/engine/time';
 	import { PracticeSession } from '$lib/engine/practice';
 	import { parseMidiFile } from '$lib/engine/midiParse';
+	import { scorePerformance, type PerformedNote, type ScoreResult } from '$lib/engine/scoring';
 	import type { Reference } from '$lib/engine/types';
 	import { SONGS } from '$lib/songs/library';
+	import { noteName } from '$lib/notes';
 
 	const bus = new InputBus();
 	const midi = new MidiInput(bus);
@@ -20,7 +22,9 @@
 	let sound = $state(false);
 	let reference = $state<Reference | null>(null);
 	let songTitle = $state('');
-	let mode = $state<'practice' | 'listen'>('practice');
+	let mode = $state<'practice' | 'listen' | 'scored'>('practice');
+	let testState = $state<'idle' | 'running' | 'results'>('idle');
+	let scoreResult = $state<ScoreResult | null>(null);
 	let playing = $state(false);
 	let pos = $state(0);
 	let speedPct = $state(100);
@@ -49,6 +53,10 @@
 	let posTarget = 0;
 	let activeReplay = new Set<number>();
 	let wrongTimer: ReturnType<typeof setTimeout> | undefined;
+	let performed: PerformedNote[] = [];
+	let testStartBeat = 0;
+	/** Set inside the clock loop for sub-frame beat precision on input events. */
+	let preciseBeat: () => number = () => pos;
 
 	const speed = $derived(speedPct / 100);
 	const loopBeats = $derived.by((): [number, number] | null => {
@@ -142,12 +150,76 @@
 		activeReplay.clear();
 	}
 
-	function setMode(m: 'practice' | 'listen') {
+	function setMode(m: 'practice' | 'listen' | 'scored') {
 		mode = m;
 		stopListen();
+		testState = 'idle';
+		scoreResult = null;
 		if (m === 'practice') restartPractice();
 		else targets = [];
 	}
+
+	// --- scored (test) mode ---
+	function startTest() {
+		if (!reference) return;
+		performed = [];
+		scoreResult = null;
+		testStartBeat = loopBeats ? loopBeats[0] : 0;
+		pos = testStartBeat - 2; // two-beat lead-in
+		done = false;
+		testState = 'running';
+	}
+
+	function finishTest() {
+		if (!reference) return;
+		testState = 'results';
+		const [from, to] = loopBeats ?? [0, reference.lengthBeats];
+		// score only the chords inside the tested range
+		const windowed: Reference = {
+			...reference,
+			chords: reference.chords.filter((c) => c.onsetBeat >= from && c.onsetBeat < to + 1e-9)
+		};
+		scoreResult = scorePerformance(windowed, performed);
+	}
+
+	function cancelTest() {
+		testState = 'idle';
+		scoreResult = null;
+	}
+
+	const feedbackLines = $derived.by((): string[] => {
+		if (!scoreResult || !reference) return [];
+		const bars = reference.bars;
+		const lines: string[] = [];
+		const barOf = (beat: number) => {
+			let n = 1;
+			for (const b of bars) if (b.startBeat <= beat) n = b.barNumber;
+			return n;
+		};
+		for (const c of scoreResult.chords) {
+			const parts: string[] = [];
+			if (c.timingGrade === 'miss') parts.push('missed');
+			else if (c.timingGrade !== 'perfect' && c.deltaBeats !== null) {
+				parts.push(`${c.deltaBeats > 0 ? 'late' : 'early'} (${c.timingGrade})`);
+			}
+			const missing = c.noteResults.filter((n) => n.status === 'missing').map((n) => n.pitch);
+			const octave = c.noteResults.filter((n) => n.status === 'octave').map((n) => n.pitch);
+			if (missing.length && c.timingGrade !== 'miss')
+				parts.push(`missing ${missing.map(noteName).join(', ')}`);
+			if (octave.length) parts.push(`${octave.map(noteName).join(', ')} in the wrong octave`);
+			if (parts.length) lines.push(`Bar ${barOf(c.onsetBeat)}: ${parts.join(' · ')}`);
+		}
+		for (const x of scoreResult.extras) {
+			const what =
+				x.hint === 'adjacent'
+					? `extra ${noteName(x.pitch)} — did you mean ${noteName(x.intended!)}?`
+					: x.hint === 'octave-duplicate'
+						? `extra ${noteName(x.pitch)} (right note name, wrong octave)`
+						: `extra ${noteName(x.pitch)}`;
+			lines.push(`Bar ${barOf(x.beat)}: ${what}`);
+		}
+		return lines;
+	});
 
 	// --- main clock ---
 	onMount(() => {
@@ -161,7 +233,15 @@
 		void midi.enable();
 
 		const unsubBus = bus.subscribe((e) => {
-			if (e.source === 'replay' || mode !== 'practice' || !session) return;
+			if (e.source === 'replay') return;
+			if (mode === 'scored') {
+				if (testState === 'running' && e.kind === 'noteon') {
+					const beat = preciseBeat();
+					if (beat >= testStartBeat - 0.35) performed.push({ pitch: e.note, beat });
+				}
+				return;
+			}
+			if (mode !== 'practice' || !session) return;
 			if (e.kind === 'noteon') {
 				const r = session.noteOn(e.note);
 				if (r.wrongPitch) {
@@ -177,11 +257,24 @@
 
 		let last = performance.now();
 		let raf = 0;
+		preciseBeat = () => {
+			if (!tc) return pos;
+			const extra = (performance.now() - last) / 1000;
+			return pos + (extra / tc.secondsPerBeatAt(Math.max(0, pos))) * speed;
+		};
 		const tick = (now: number) => {
 			const dt = Math.min(0.1, (now - last) / 1000);
 			last = now;
 			if (reference && tc) {
-				if (mode === 'listen' && playing) {
+				if (mode === 'scored' && testState === 'running') {
+					pos += (dt / tc.secondsPerBeatAt(Math.max(0, pos))) * speed;
+					const endBeat = loopBeats ? loopBeats[1] : reference.lengthBeats;
+					progressPct = Math.round(
+						Math.max(0, Math.min(100, ((pos - testStartBeat) / (endBeat - testStartBeat)) * 100))
+					);
+					// let the trailing tolerance window close before grading
+					if (pos >= endBeat + 0.35) finishTest();
+				} else if (mode === 'listen' && playing) {
 					const prev = pos;
 					pos = prev + (dt / tc.secondsPerBeatAt(prev)) * speed;
 					// emit replay events for crossed onsets/offsets
@@ -259,9 +352,16 @@
 				Practice
 			</button>
 			<button class:active={mode === 'listen'} onclick={() => setMode('listen')}>Listen</button>
+			<button class:active={mode === 'scored'} onclick={() => setMode('scored')}>Test</button>
 		</div>
 		{#if mode === 'listen'}
 			<button class="chip btn" onclick={toggleListen}>{playing ? '⏸ Pause' : '▶ Play'}</button>
+		{:else if mode === 'scored'}
+			{#if testState === 'running'}
+				<button class="chip btn" onclick={cancelTest}>■ Stop</button>
+			{:else}
+				<button class="chip btn go" onclick={startTest}>▶ Start test</button>
+			{/if}
 		{:else}
 			<button class="chip btn" onclick={restartPractice}>↺ Restart</button>
 		{/if}
@@ -305,9 +405,44 @@
 			/>
 			<Piano {bus} {targets} {kbdMap} height={165} />
 		</div>
+		{#if mode === 'scored' && testState === 'results' && scoreResult}
+			<section class="results">
+				<div class="score-big">{Math.round(scoreResult.total)}<span>/100</span></div>
+				<div class="grades">
+					<span class="g perfect">{scoreResult.gradeCounts.perfect} perfect</span>
+					<span class="g good">{scoreResult.gradeCounts.good} good</span>
+					<span class="g okay">{scoreResult.gradeCounts.okay} okay</span>
+					<span class="g miss">{scoreResult.gradeCounts.miss} missed</span>
+					{#if scoreResult.extras.length}
+						<span class="g extra">{scoreResult.extras.length} extra</span>
+					{/if}
+				</div>
+				{#if feedbackLines.length}
+					<ul class="feedback">
+						{#each feedbackLines.slice(0, 8) as line, i (i)}
+							<li>{line}</li>
+						{/each}
+						{#if feedbackLines.length > 8}
+							<li class="muted">…and {feedbackLines.length - 8} more</li>
+						{/if}
+					</ul>
+				{:else}
+					<p class="done">Flawless — nothing to fix. 🎉</p>
+				{/if}
+				<button class="chip btn" onclick={startTest}>↺ Try again</button>
+			</section>
+		{/if}
+
 		<section class="foot">
 			<div class="progress"><div class="fill" style:width="{progressPct}%"></div></div>
-			{#if done}
+			{#if mode === 'scored' && testState === 'running'}
+				<p class="hint">Play along — grading at the end. Notes before the strike line don't count yet.</p>
+			{:else if mode === 'scored' && testState === 'idle'}
+				<p class="hint">
+					Test mode: the song runs at {speedPct}% tempo and you play along — accuracy and timing
+					are graded, with partial credit for chords.
+				</p>
+			{:else if done}
 				<p class="done">🎉 Section complete! <button class="chip btn" onclick={restartPractice}>Play again</button></p>
 			{:else if outOfRange}
 				<p class="warn">
@@ -441,6 +576,49 @@
 	.warn {
 		color: #fbbf24;
 	}
+	.go {
+		border-color: var(--accent);
+		color: var(--accent);
+		font-weight: 600;
+	}
+	.results {
+		background: var(--panel);
+		border: 1px solid #334155;
+		border-radius: 8px;
+		padding: 1rem 1.25rem;
+		display: flex;
+		flex-direction: column;
+		gap: 0.6rem;
+	}
+	.score-big {
+		font-size: 2.4rem;
+		font-weight: 700;
+		color: var(--accent);
+	}
+	.score-big span {
+		font-size: 1rem;
+		color: var(--muted);
+		font-weight: 400;
+	}
+	.grades {
+		display: flex;
+		gap: 0.75rem;
+		flex-wrap: wrap;
+		font-size: 0.85rem;
+	}
+	.g.perfect { color: #4ade80; }
+	.g.good { color: #a3e635; }
+	.g.okay { color: #fbbf24; }
+	.g.miss { color: #f87171; }
+	.g.extra { color: #f472b6; }
+	.feedback {
+		margin: 0;
+		padding-left: 1.1rem;
+		color: var(--text);
+		font-size: 0.88rem;
+		line-height: 1.5;
+	}
+	.feedback .muted { color: var(--muted); }
 	kbd {
 		background: #334155;
 		border-radius: 4px;
