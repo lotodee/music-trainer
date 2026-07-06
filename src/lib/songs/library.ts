@@ -22,8 +22,10 @@ function seq(startBeat: number, pitches: number[], dur = q): SimpleNote[] {
 	return pitches.map((pitch, i) => ({ pitch, startBeat: startBeat + i * dur, durationBeats: dur }));
 }
 
+// Bass stays within G3–C3 so the whole song fits a computer keyboard's
+// two-row range (C3–E5) without octave shifting.
 const E4 = 64, F4 = 65, G4 = 67, D4 = 62, C4 = 60;
-const C3 = 48, G2 = 43;
+const C3 = 48, G3 = 55;
 
 const odeMelody: SimpleNote[] = [
 	...seq(0, [E4, E4, F4, G4]), // bar 1
@@ -42,13 +44,13 @@ const odeMelody: SimpleNote[] = [
 
 const odeBass: SimpleNote[] = [
 	{ pitch: C3, startBeat: 0, durationBeats: 4 },
-	{ pitch: G2, startBeat: 4, durationBeats: 4 },
+	{ pitch: G3, startBeat: 4, durationBeats: 4 },
 	{ pitch: C3, startBeat: 8, durationBeats: 4 },
-	{ pitch: G2, startBeat: 12, durationBeats: 4 },
+	{ pitch: G3, startBeat: 12, durationBeats: 4 },
 	{ pitch: C3, startBeat: 16, durationBeats: 4 },
-	{ pitch: G2, startBeat: 20, durationBeats: 4 },
+	{ pitch: G3, startBeat: 20, durationBeats: 4 },
 	{ pitch: C3, startBeat: 24, durationBeats: 4 },
-	{ pitch: G2, startBeat: 28, durationBeats: 2 },
+	{ pitch: G3, startBeat: 28, durationBeats: 2 },
 	{ pitch: C3, startBeat: 30, durationBeats: 2 }
 ];
 

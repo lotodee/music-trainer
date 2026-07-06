@@ -4,7 +4,7 @@
 	import NoteHighway from '$lib/components/NoteHighway.svelte';
 	import { InputBus } from '$lib/input/events';
 	import { MidiInput, type MidiStatus } from '$lib/input/midi';
-	import { KeyboardSim } from '$lib/input/keyboardSim';
+	import { KeyboardSim, type SimLayout } from '$lib/input/keyboardSim';
 	import { enableSynth, disableSynth, synthEnabled } from '$lib/audio/synth';
 	import { TimeConverter } from '$lib/engine/time';
 	import { PracticeSession } from '$lib/engine/practice';
@@ -32,6 +32,17 @@
 	let uploadError = $state('');
 	let progressPct = $state(0);
 	let currentChordId = $state<string | null>(null);
+	let kbdMap = $state<Map<number, string>>(new Map());
+	let octave = $state(3);
+	let layout = $state<SimLayout>('dual');
+
+	/** True when a due note can't be reached from the current keyboard octave. */
+	const outOfRange = $derived(
+		midiStatus.inputs.length === 0 &&
+			targets.length > 0 &&
+			kbdMap.size > 0 &&
+			targets.some((t) => !kbdMap.has(t.pitch))
+	);
 
 	let tc: TimeConverter | null = null;
 	let session: PracticeSession | null = null;
@@ -141,6 +152,11 @@
 	// --- main clock ---
 	onMount(() => {
 		const detach = sim.attach(window);
+		const unsubSim = sim.onChange(() => {
+			octave = sim.octave;
+			layout = sim.layout;
+			kbdMap = sim.mapping();
+		});
 		const unsubMidi = midi.onStatus((s) => (midiStatus = s));
 		void midi.enable();
 
@@ -200,6 +216,7 @@
 
 		return () => {
 			detach();
+			unsubSim();
 			unsubMidi();
 			unsubBus();
 			cancelAnimationFrame(raf);
@@ -260,6 +277,17 @@
 				<input class="barnum" type="number" min="1" max={reference.bars.length} bind:value={loopTo} placeholder="—" />
 			</label>
 		{/if}
+		<label class="chip">
+			Keys
+			<select
+				value={layout}
+				onchange={(e) => sim.setLayout((e.target as HTMLSelectElement).value as SimLayout)}
+			>
+				<option value="dual">Two rows</option>
+				<option value="single">One row</option>
+			</select>
+			· <kbd>-</kbd>/<kbd>=</kbd> octave (C{octave})
+		</label>
 		<button class="chip btn" onclick={toggleSound}>{sound ? '🔊' : '🔇'}</button>
 	</section>
 
@@ -275,12 +303,17 @@
 				currentChordId={mode === 'practice' ? currentChordId : null}
 				height={340}
 			/>
-			<Piano {bus} {targets} height={150} />
+			<Piano {bus} {targets} {kbdMap} height={165} />
 		</div>
 		<section class="foot">
 			<div class="progress"><div class="fill" style:width="{progressPct}%"></div></div>
 			{#if done}
 				<p class="done">🎉 Section complete! <button class="chip btn" onclick={restartPractice}>Play again</button></p>
+			{:else if outOfRange}
+				<p class="warn">
+					A target key is outside your keyboard's current range — press <kbd>-</kbd> or
+					<kbd>=</kbd> to shift octave (now C{octave}).
+				</p>
 			{:else if mode === 'practice'}
 				<p class="hint">
 					Play the highlighted keys — the app waits for you. Wrong notes are fine, they just flash.
@@ -399,10 +432,20 @@
 		transition: width 0.2s;
 	}
 	.hint,
-	.done {
+	.done,
+	.warn {
 		color: var(--muted);
 		font-size: 0.9rem;
 		margin: 0.5rem 0 0;
+	}
+	.warn {
+		color: #fbbf24;
+	}
+	kbd {
+		background: #334155;
+		border-radius: 4px;
+		padding: 0 0.3em;
+		font-size: 0.9em;
 	}
 	.done {
 		color: #4ade80;

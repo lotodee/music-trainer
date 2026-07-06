@@ -9,6 +9,7 @@
 	import type { InputBus } from '$lib/input/events';
 	import type { Hand } from '$lib/engine/types';
 	import { computeLayout, hitTest } from '$lib/render/pianoGeometry';
+	import { noteName } from '$lib/notes';
 
 	export interface TargetKey {
 		pitch: number;
@@ -19,8 +20,16 @@
 	let {
 		bus,
 		height = 140,
-		targets = []
-	}: { bus: InputBus; height?: number; targets?: TargetKey[] } = $props();
+		targets = [],
+		kbdMap = new Map<number, string>(),
+		showNames = true
+	}: {
+		bus: InputBus;
+		height?: number;
+		targets?: TargetKey[];
+		kbdMap?: Map<number, string>;
+		showNames?: boolean;
+	} = $props();
 
 	const HAND_COLORS: Record<string, string> = { R: '#38bdf8', L: '#a78bfa', none: '#94a3b8' };
 
@@ -86,15 +95,44 @@
 			ctx.strokeRect(x + 1, 1, w - 2, keyH - 2);
 			// finger number badge (only when hand-authored — spec §7.3)
 			if (t.finger != null) {
+				const fy = k.black ? keyH - 26 : keyH - 46;
 				ctx.fillStyle = color;
 				ctx.beginPath();
-				ctx.arc(x + w / 2, keyH - 16, 8, 0, Math.PI * 2);
+				ctx.arc(x + w / 2, fy, 8, 0, Math.PI * 2);
 				ctx.fill();
 				ctx.fillStyle = '#0f172a';
 				ctx.font = 'bold 11px system-ui';
 				ctx.textAlign = 'center';
 				ctx.textBaseline = 'middle';
-				ctx.fillText(String(t.finger), x + w / 2, keyH - 16);
+				ctx.fillText(String(t.finger), x + w / 2, fy);
+			}
+		}
+		// note names + computer-key labels
+		ctx.textAlign = 'center';
+		ctx.textBaseline = 'middle';
+		for (const k of layout) {
+			const cx = (k.x + k.w / 2) * W;
+			const keyH = k.black ? blackHpx : H;
+			const kbd = kbdMap.get(k.note);
+			if (!k.black) {
+				if (showNames) {
+					const isC = k.note % 12 === 0;
+					ctx.fillStyle = isC ? '#f59e0b' : '#94a3b8';
+					ctx.font = `${isC ? 'bold ' : ''}9px system-ui`;
+					ctx.fillText(noteName(k.note), cx, H - 8);
+				}
+				if (kbd) {
+					ctx.fillStyle = '#0284c7';
+					const bw = Math.min(k.w * W - 4, 15);
+					roundBadge(ctx, cx - bw / 2, H - 30, bw, 13);
+					ctx.fillStyle = '#f8fafc';
+					ctx.font = 'bold 9px system-ui';
+					ctx.fillText(kbd, cx, H - 23.5);
+				}
+			} else if (kbd) {
+				ctx.fillStyle = '#e2e8f0';
+				ctx.font = 'bold 8px system-ui';
+				ctx.fillText(kbd, cx, keyH - 9);
 			}
 		}
 		// middle C marker
@@ -102,14 +140,27 @@
 		if (c4) {
 			ctx.fillStyle = '#f59e0b';
 			ctx.beginPath();
-			ctx.arc((c4.x + c4.w / 2) * W, H - 12, 3.5, 0, Math.PI * 2);
+			ctx.arc((c4.x + c4.w / 2) * W, H - 42, 3, 0, Math.PI * 2);
 			ctx.fill();
 		}
 	}
 
-	// redraw when targets change
+	function roundBadge(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) {
+		const r = 3;
+		ctx.beginPath();
+		ctx.moveTo(x + r, y);
+		ctx.arcTo(x + w, y, x + w, y + h, r);
+		ctx.arcTo(x + w, y + h, x, y + h, r);
+		ctx.arcTo(x, y + h, x, y, r);
+		ctx.arcTo(x, y, x + w, y, r);
+		ctx.closePath();
+		ctx.fill();
+	}
+
+	// redraw when targets or key mapping change
 	$effect(() => {
 		void targets;
+		void kbdMap;
 		scheduleDraw();
 	});
 

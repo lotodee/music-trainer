@@ -3,22 +3,20 @@
 	import Piano from '$lib/components/Piano.svelte';
 	import { InputBus, type NoteInputEvent } from '$lib/input/events';
 	import { MidiInput, type MidiStatus } from '$lib/input/midi';
-	import { KeyboardSim } from '$lib/input/keyboardSim';
+	import { KeyboardSim, type SimLayout } from '$lib/input/keyboardSim';
 	import { enableSynth, disableSynth, synthEnabled } from '$lib/audio/synth';
+	import { noteName } from '$lib/notes';
 
 	const bus = new InputBus();
 	const midi = new MidiInput(bus);
 	const sim = new KeyboardSim(bus);
 
 	let midiStatus = $state<MidiStatus>({ supported: true, enabled: false, inputs: [] });
-	let octave = $state(4);
+	let octave = $state(3);
+	let layout = $state<SimLayout>('dual');
+	let kbdMap = $state<Map<number, string>>(new Map());
 	let sound = $state(false);
 	let recent = $state<string[]>([]);
-
-	const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
-	function noteName(n: number): string {
-		return `${NOTE_NAMES[n % 12]}${Math.floor(n / 12) - 1}`;
-	}
 
 	async function toggleSound() {
 		if (synthEnabled()) {
@@ -32,7 +30,11 @@
 
 	onMount(() => {
 		const detach = sim.attach(window);
-		const unsubOct = sim.onOctaveChange((o) => (octave = o));
+		const unsubOct = sim.onChange(() => {
+			octave = sim.octave;
+			layout = sim.layout;
+			kbdMap = sim.mapping();
+		});
 		const unsubMidi = midi.onStatus((s) => (midiStatus = s));
 		void midi.enable();
 		const unsubLog = bus.subscribe((e: NoteInputEvent) => {
@@ -67,15 +69,29 @@
 				MIDI: no device — plug one in, or play with your computer keyboard
 			{/if}
 		</div>
+		<label class="chip">
+			Layout
+			<select
+				value={layout}
+				onchange={(e) => sim.setLayout((e.target as HTMLSelectElement).value as SimLayout)}
+			>
+				<option value="dual">Two rows (2+ octaves)</option>
+				<option value="single">One row (1.5 octaves)</option>
+			</select>
+		</label>
 		<div class="chip">
-			Keys: <kbd>A</kbd>–<kbd>'</kbd> play · <kbd>Z</kbd>/<kbd>X</kbd> octave (C{octave})
+			{#if layout === 'dual'}
+				<kbd>Z</kbd>-row lower · <kbd>Q</kbd>-row upper · <kbd>-</kbd>/<kbd>=</kbd> octave (C{octave})
+			{:else}
+				<kbd>A</kbd>–<kbd>'</kbd> play · <kbd>-</kbd>/<kbd>=</kbd> octave (C{octave})
+			{/if}
 		</div>
 		<button class="chip btn" onclick={toggleSound}>
 			{sound ? '🔊 Sound on' : '🔇 Sound off'}
 		</button>
 	</section>
 
-	<Piano {bus} height={150} />
+	<Piano {bus} {kbdMap} height={165} />
 
 	<section class="log">
 		{#if recent.length === 0}
@@ -146,6 +162,12 @@
 		border-radius: 4px;
 		padding: 0 0.3em;
 		font-size: 0.9em;
+	}
+	select {
+		background: var(--panel);
+		color: var(--text);
+		border: none;
+		font-size: 0.85rem;
 	}
 	.log {
 		min-height: 2rem;
