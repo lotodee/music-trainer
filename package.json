@@ -24,6 +24,7 @@
 	},
 	"dependencies": {
 		"@spotify/basic-pitch": "^1.0.1",
+		"demucs-web": "^1.0.2",
 		"midi-file": "^1.2.4",
 		"tone": "^15.1.22",
 		"webmidi": "^3.1.16"
