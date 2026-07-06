@@ -13,6 +13,7 @@
 	import type { Reference } from '$lib/engine/types';
 	import { SONGS } from '$lib/songs/library';
 	import { noteName } from '$lib/notes';
+	import { transcribeAudioFile, type TranscribeProgress } from '$lib/audio/transcribe';
 
 	const bus = new InputBus();
 	const midi = new MidiInput(bus);
@@ -85,6 +86,32 @@
 			uploadError = err instanceof Error ? err.message : String(err);
 		}
 		input.value = '';
+	}
+
+	// --- experimental audio upload ---
+	let audioFile = $state<File | null>(null);
+	let audioBpm = $state(100);
+	let transcribing = $state<TranscribeProgress | null>(null);
+
+	function onAudioPick(e: Event) {
+		const input = e.target as HTMLInputElement;
+		audioFile = input.files?.[0] ?? null;
+		uploadError = '';
+		input.value = '';
+	}
+
+	async function runTranscription() {
+		if (!audioFile) return;
+		uploadError = '';
+		try {
+			const ref = await transcribeAudioFile(audioFile, audioBpm, (p) => (transcribing = p));
+			setReference(ref, ref.title);
+			audioFile = null;
+		} catch (err) {
+			uploadError = err instanceof Error ? err.message : String(err);
+		} finally {
+			transcribing = null;
+		}
 	}
 
 	function setReference(ref: Reference, title: string) {
@@ -347,6 +374,10 @@
 			Upload MIDI
 			<input type="file" accept=".mid,.midi" onchange={onUpload} hidden />
 		</label>
+		<label class="chip btn">
+			Upload audio <span class="exp">experimental</span>
+			<input type="file" accept="audio/*,.mp3,.wav,.m4a,.ogg" onchange={onAudioPick} hidden />
+		</label>
 		<div class="chip modes">
 			<button class:active={mode === 'practice'} onclick={() => setMode('practice')}>
 				Practice
@@ -393,6 +424,34 @@
 
 	{#if uploadError}
 		<p class="error">Couldn't read that file: {uploadError}</p>
+	{/if}
+
+	{#if audioFile}
+		<section class="transcribe">
+			{#if transcribing}
+				<p>
+					{#if transcribing.stage === 'decoding'}Decoding audio…
+					{:else if transcribing.stage === 'loading-model'}Loading model…
+					{:else if transcribing.stage === 'transcribing'}Listening for notes… {Math.round(transcribing.percent * 100)}%
+					{:else}Building the lesson…{/if}
+				</p>
+				<div class="progress"><div class="fill" style:width="{Math.round(transcribing.percent * 100)}%"></div></div>
+			{:else}
+				<p>
+					<strong>{audioFile.name}</strong> — the app will <em>listen</em> to this recording and
+					estimate the notes. Results are approximate: best with clean solo piano or a single
+					melody; full mixes (vocals/drums) get messy.
+				</p>
+				<div class="row">
+					<label>
+						Assumed tempo
+						<input class="barnum" type="number" min="40" max="200" bind:value={audioBpm} /> BPM
+					</label>
+					<button class="chip btn go" onclick={runTranscription}>Transcribe</button>
+					<button class="chip btn" onclick={() => (audioFile = null)}>Cancel</button>
+				</div>
+			{/if}
+		</section>
 	{/if}
 
 	{#if reference}
@@ -580,6 +639,36 @@
 		border-color: var(--accent);
 		color: var(--accent);
 		font-weight: 600;
+	}
+	.exp {
+		background: #f472b622;
+		color: #f472b6;
+		border-radius: 999px;
+		padding: 0.05rem 0.5rem;
+		font-size: 0.7rem;
+		text-transform: uppercase;
+		letter-spacing: 0.04em;
+	}
+	.transcribe {
+		background: var(--panel);
+		border: 1px solid #f472b644;
+		border-radius: 8px;
+		padding: 0.9rem 1.1rem;
+		display: flex;
+		flex-direction: column;
+		gap: 0.6rem;
+		font-size: 0.9rem;
+		color: var(--muted);
+	}
+	.transcribe strong,
+	.transcribe em {
+		color: var(--text);
+	}
+	.transcribe .row {
+		display: flex;
+		gap: 0.75rem;
+		align-items: center;
+		flex-wrap: wrap;
 	}
 	.results {
 		background: var(--panel);
